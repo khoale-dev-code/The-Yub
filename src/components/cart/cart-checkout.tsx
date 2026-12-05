@@ -20,6 +20,7 @@ import { isFreshSlot } from "@/lib/pickup";
 const STEPS = ["Giỏ hàng", "Thông tin nhận", "Xác nhận"] as const;
 export type CheckoutStep = 1 | 2 | 3;
 type Step = CheckoutStep;
+type CheckoutScreen = Step | "demo";
 
 const statusNote: Record<Product["status"], string> = {
   ready: "Có sẵn hôm nay",
@@ -32,15 +33,17 @@ const inputCls = "min-h-[52px] rounded-[14px] border border-maroon/30 bg-card px
 
 interface CartCheckoutProps {
   products: Product[];
-  /** 2 = vao thang buoc "Thông tin nhận" (link ?buoc=thong-tin) */
+  isAdmin: boolean;
+  /** Liên kết ?buoc=thong-tin mở thông báo trước khi vào bước 2. */
   initialStep?: 1 | 2;
 }
 
-export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
+export function CartCheckout({ products, initialStep = 1, isAdmin }: CartCheckoutProps) {
   const store = useStoreInfo();
   const cart = useCart();
   const customer = useCustomer();
-  const [step, setStep] = useState<Step>(initialStep);
+  const [screen, setScreen] = useState<CheckoutScreen>(initialStep === 2 ? "demo" : 1);
+  const step = screen === 2 && !isAdmin ? "demo" : screen;
   const [dates, setDates] = useState<PickupDateOption[]>([]);
   const [payment, setPayment] = useState<PaymentMethod>("cod");
   const [errors, setErrors] = useState<{ name?: string; phone?: string; form?: string }>({});
@@ -49,6 +52,16 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
   const formRef = useRef<HTMLFormElement | null>(null);
   const idemKey = useRef<string | null>(null);
   const topRef = useRef<HTMLDivElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const previousStep = useRef(step);
+
+  useEffect(() => {
+    if (previousStep.current === step) return;
+    previousStep.current = step;
+    headingRef.current?.focus({ preventScroll: true });
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    topRef.current?.scrollIntoView({ behavior: reducedMotion ? "instant" : "smooth", block: "start" });
+  }, [step]);
 
   useEffect(() => setDates(getPickupDateOptions(PICKUP_DATE_COUNT)), []);
 
@@ -95,14 +108,9 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
 
   // Vao thang buoc 2 nhung gio trong / con mon can sua -> quay ve buoc 1 de khach sua
   useEffect(() => {
-    if (!cart.ready || step !== 2 || receipt) return;
-    if (empty || hasSoldOut) setStep(1);
+    if (!cart.ready || (step !== 2 && step !== "demo") || receipt) return;
+    if (empty || hasSoldOut) setScreen(1);
   }, [cart.ready, step, receipt, empty, hasSoldOut]);
-
-  const goStep = (s: Step) => {
-    setStep(s);
-    topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
 
   const validateField = (field: "name" | "phone", value: string) => {
     const shape = customerSchema.shape[field];
@@ -113,6 +121,7 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
 
   const submitOrder = (e?: FormEvent) => {
     e?.preventDefault();
+    if (step !== 2 || !isAdmin || pending || empty || hasSoldOut) return;
     const form = formRef.current;
     if (!form) return;
     const data = new FormData(form);
@@ -138,7 +147,7 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
         setReceipt(res.receipt);
         cart.clear();
         idemKey.current = null;
-        goStep(3);
+        setScreen(3);
       } else {
         setErrors({ form: res.error });
       }
@@ -147,14 +156,37 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
 
   const onPrimary = () => {
     if (empty || hasSoldOut) return;
-    if (step === 1) goStep(2);
+    if (step === 1) setScreen("demo");
     else submitOrder();
   };
 
   const ctaDisabled = empty || hasSoldOut || pending;
 
+  if (step === "demo") {
+    return (
+      <div ref={topRef} className="mx-auto w-full max-w-[680px] scroll-mt-[var(--yub-header-h)] px-4 py-12 sm:px-6 md:py-20">
+        <section aria-labelledby="demo-title" className="rounded-[26px] border border-maroon/15 bg-card p-6 text-maroon sm:p-10">
+          <h1 ref={headingRef} tabIndex={-1} id="demo-title" className="m-0 font-display text-4xl font-semibold leading-tight">The Yub chưa mở bán</h1>
+          <p className="mb-0 mt-4 leading-relaxed">Đây là website demo. Tiệm chưa chính thức hoạt động và chưa nhận thanh toán từ khách hàng. Vui lòng không chuyển khoản.</p>
+          <p className="mb-6 mt-3 text-sm leading-relaxed text-muted">
+            {isAdmin
+              ? "Bạn đang đăng nhập với quyền quản trị. Sau khi đọc thông báo, chọn Tiếp tục để kiểm tra quy trình đặt bánh."
+              : "Chỉ quản trị viên đã đăng nhập mới có thể tiếp tục. Các món bạn đã chọn vẫn ở trong giỏ hàng."}
+          </p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+            {isAdmin && (
+              <button type="button" disabled={!cart.ready || empty || hasSoldOut} onClick={() => setScreen(2)} className="min-h-12 rounded-full border-0 bg-maroon px-6 font-semibold text-cream hover:bg-accent disabled:opacity-50">Tiếp tục</button>
+            )}
+            <button type="button" onClick={() => setScreen(1)} className="min-h-12 rounded-full border border-maroon/30 bg-transparent px-6 font-semibold text-maroon hover:border-maroon">Quay lại giỏ hàng</button>
+            {!isAdmin && <Link href="/admin/dang-nhap" prefetch={false} className="inline-flex min-h-12 items-center justify-center px-2 text-sm font-semibold text-maroon underline">Đăng nhập quản trị</Link>}
+          </div>
+        </section>
+      </div>
+    );
+  }
+
   return (
-    <div ref={topRef} className="scroll-mt-0">
+    <div ref={topRef} className="scroll-mt-[var(--yub-header-h)]">
       {/* Các bước */}
       <div className="border-y border-maroon/15">
         <ol aria-label="Các bước đặt bánh" className="mx-auto m-0 flex max-w-[760px] list-none items-center justify-between gap-2 px-4 py-[18px] sm:gap-3 sm:px-6">
@@ -176,7 +208,7 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
       </div>
 
       {step === 3 && receipt ? (
-        <Confirmation receipt={receipt} onRestart={() => { setReceipt(null); goStep(1); }} />
+        <Confirmation receipt={receipt} onRestart={() => { setReceipt(null); setScreen(1); }} />
       ) : (
         <div className="mx-auto grid w-full max-w-[1200px] items-start gap-10 px-4 pb-24 pt-8 sm:px-6 md:pt-12 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-14">
           <div className="flex flex-col gap-12">
@@ -184,7 +216,7 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
               <>
                 <section aria-labelledby="gh-items" className="flex flex-col gap-2">
                   <div className="mb-2 flex items-baseline justify-between gap-4">
-                    <h1 id="gh-items" className="m-0 font-display text-[36px] font-semibold leading-[1.08] tracking-[-0.015em] md:text-5xl">Giỏ hàng của bạn</h1>
+                    <h1 ref={headingRef} tabIndex={-1} id="gh-items" className="m-0 font-display text-[36px] font-semibold leading-[1.08] tracking-[-0.015em] md:text-5xl">Giỏ hàng của bạn</h1>
                     <span className="text-muted">{itemCount} món</span>
                   </div>
                   {empty ? (
@@ -253,10 +285,10 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
             {step === 2 && (
               <form ref={formRef} onSubmit={submitOrder} noValidate className="flex flex-col gap-12">
                 <section aria-labelledby="gh-info" className="flex flex-col gap-[22px]">
-                  <button type="button" onClick={() => goStep(1)} className="inline-flex min-h-10 items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[15px] font-semibold text-maroon">
+                  <button type="button" onClick={() => setScreen(1)} className="inline-flex min-h-10 items-center gap-1.5 self-start border-0 bg-transparent p-0 text-[15px] font-semibold text-maroon">
                     <ArrowLeftIcon /> Sửa giỏ hàng
                   </button>
-                  <h1 id="gh-info" className="m-0 font-display text-[36px] font-semibold leading-[1.08] tracking-[-0.015em] md:text-5xl">Thông tin nhận bánh</h1>
+                  <h1 ref={headingRef} tabIndex={-1} id="gh-info" className="m-0 font-display text-[36px] font-semibold leading-[1.08] tracking-[-0.015em] md:text-5xl">Thông tin nhận bánh</h1>
                   <div className="grid gap-[18px] sm:grid-cols-2">
                     <label className="flex flex-col gap-1.5 text-[15px] font-semibold">
                       Họ và tên
@@ -316,11 +348,11 @@ export function CartCheckout({ products, initialStep = 1 }: CartCheckoutProps) {
               <div className="flex items-baseline justify-between gap-3"><dt className="font-semibold">Tổng cộng</dt><dd className="m-0 font-display text-[30px] font-semibold text-white">{formatVnd(subtotal)}</dd></div>
             </dl>
             <button type="button" onClick={onPrimary} disabled={ctaDisabled} className="inline-flex min-h-[58px] items-center justify-center gap-2 rounded-full border-0 bg-butter text-base font-bold text-maroon hover:bg-cream disabled:cursor-not-allowed disabled:opacity-50">
-              {pending ? "Đang gửi đơn…" : step === 1 ? "Tiếp tục" : "Gửi đơn đặt bánh"}
+              {pending ? "Đang gửi đơn…" : step === 1 ? "Thanh toán" : "Gửi đơn đặt bánh"}
               {!pending && <ArrowRightIcon />}
             </button>
             {hasSoldOut && <p className="m-0 text-[13px] font-semibold text-butter">Có món đã hết hôm nay – xoá khỏi giỏ để tiếp tục.</p>}
-            <p className="m-0 text-[13px] text-cream/75">Bạn có thể đặt bánh bất cứ lúc nào, kể cả nhận trong ngày. Tiệm gọi xác nhận thời gian chuẩn bị và nhận bánh trong giờ mở cửa. Tổng tiền được tiệm tính lại khi nhận đơn.</p>
+            <p className="m-0 text-[13px] text-cream/75">Website demo · The Yub chưa nhận đơn từ khách hàng.</p>
           </aside>
         </div>
       )}
